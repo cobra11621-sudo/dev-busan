@@ -1744,6 +1744,35 @@ private fun webLink(raw: String): String? {
     }
 }
 
+/**
+ * A traveller can enter only a place name (for example, "에이샤").  The
+ * saved value remains a standard Naver Map app URI, so the card needs no
+ * network request and opens the installed Naver Map app directly.
+ * Existing nmap:// links stay byte-for-byte intact for backward compatibility.
+ */
+private fun naverMapLink(raw: String): String? {
+    val value = raw.trim()
+    if (value.isBlank()) return null
+    if (value.startsWith("nmap:", ignoreCase = true)) return value
+    return "nmap://search?query=${Uri.encode(value)}&appname=com.cobra.busantravel"
+}
+
+/**
+ * The saved link is an nmap:// URI, but the editor must show the traveller's
+ * original Korean search phrase.  Non-search nmap links remain editable as
+ * their original URI because they have no single search phrase to restore.
+ */
+private fun naverMapEditorValue(raw: String): String {
+    val value = raw.trim()
+    if (!value.startsWith("nmap:", ignoreCase = true)) return value
+    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return value
+    return if (uri.host.equals("search", ignoreCase = true)) {
+        uri.getQueryParameter("query")?.takeIf { it.isNotBlank() } ?: value
+    } else {
+        value
+    }
+}
+
 private fun linkLabel(url: String): String = when {
     url.startsWith("tel:") -> url.removePrefix("tel:")
     url.startsWith("nmap:", ignoreCase = true) -> "네이버 지도 열기"
@@ -1906,7 +1935,11 @@ private fun CardEditorDialog(source: TravelCard?, store: TravelStore, onDismiss:
         mutableStateOf(source?.urls.orEmpty().filterNot { it.startsWith("tel:") || it.startsWith("nmap:", ignoreCase = true) }.joinToString("\n"))
     }
     var naverMapUris by remember(source) {
-        mutableStateOf(source?.urls.orEmpty().filter { it.startsWith("nmap:", ignoreCase = true) }.joinToString("\n"))
+        mutableStateOf(
+            source?.urls.orEmpty()
+                .filter { it.startsWith("nmap:", ignoreCase = true) }
+                .joinToString("\n", transform = ::naverMapEditorValue)
+        )
     }
     var images by remember(source) { mutableStateOf(source?.images ?: emptyList()) }
     var newlyAdded by remember { mutableStateOf(emptyList<TravelImage>()) }
@@ -2363,7 +2396,8 @@ private fun CardEditorDialog(source: TravelCard?, store: TravelStore, onDismiss:
                         naverMapUris,
                         { naverMapUris = it },
                         Modifier.fillMaxWidth(),
-                        label = { Text("네이버 지도 주소 (nmap://, 한 줄에 하나)") },
+                        label = { Text("네이버 지도 검색어 또는 주소 (한 줄에 하나)") },
+                        supportingText = { Text("장소명만 입력하면 네이버 지도 검색으로 저장됩니다.") },
                         minLines = 1,
                     )
                     OutlinedButton(onClick = { imagePicker.launch("image/*") }, modifier = Modifier.fillMaxWidth()) { Text("+ 갤러리에서 이미지 선택") }
@@ -2438,9 +2472,7 @@ private fun CardEditorDialog(source: TravelCard?, store: TravelStore, onDismiss:
                             }
                             val cleanedPhones = phoneNumbers.lines().mapNotNull(::phoneLink)
                             val cleanedWebUrls = webUrls.lines().mapNotNull(::webLink)
-                            val cleanedNaverMaps = naverMapUris.lines()
-                                .map { it.trim() }
-                                .filter { it.startsWith("nmap:", ignoreCase = true) }
+                            val cleanedNaverMaps = naverMapUris.lines().mapNotNull(::naverMapLink)
                             onSave(TravelCard(
                                 id = source?.id ?: UUID.randomUUID().toString(),
                                 day = travelDayLabel(selectedDate),
